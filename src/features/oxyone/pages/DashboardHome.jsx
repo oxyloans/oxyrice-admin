@@ -1,10 +1,9 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { SECTIONS } from "./config.jsx";
-import { PRODUCT_COUNTS } from "../util/productCounts.js";
+import { PRODUCT_COUNTS, fetchInterestedUsers } from "../util/productCounts.js";
 import { CAMPAIGN_KEYS, fetchSectionRows } from "./sectionData.js";
-import { JOURNEY_CATEGORIES, classifyJourney, inTimeBucket } from "./journeyCategories";
-import adminApi from "../../../core/config/axiosInstance";
+import { JOURNEY_CATEGORIES, classifyJourney, inTimeBucket, withRegDay } from "./journeyCategories";
 import { UsergroupAddOutlined } from "@ant-design/icons";
 import {
   Bar, BarChart, CartesianGrid, Cell, LabelList,
@@ -36,6 +35,41 @@ const CARD_TITLE_OVERRIDES = {
   lender: "Lender",
   borrower: "Borrower",
 };
+
+const REFRESH_MS = 30_000;
+// Campaign data is 23 separate sources and rarely changes intra-day.
+const CAMPAIGN_REFRESH_MS = 5 * 60_000;
+
+/* ── Last-known numbers for this browser session, so revisiting the
+   dashboard paints instantly and refreshes in the background. ── */
+const DASH_CACHE_KEY = "oxyone:dashboard:v1";
+function readDashCache() {
+  try {
+    return JSON.parse(sessionStorage.getItem(DASH_CACHE_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+function writeDashCache(patch) {
+  try {
+    sessionStorage.setItem(DASH_CACHE_KEY, JSON.stringify({ ...readDashCache(), ...patch }));
+  } catch {
+    /* storage full / blocked — cache is only a convenience */
+  }
+}
+
+// Runs `fn` unless the previous run for `key` is still in flight, so a slow
+// API can't pile up overlapping refreshes every interval.
+function useNoOverlap() {
+  const running = useRef(new Set());
+  return (key, fn) => {
+    if (running.current.has(key)) return;
+    running.current.add(key);
+    Promise.resolve()
+      .then(fn)
+      .finally(() => running.current.delete(key));
+  };
+}
 
 function formatCount(n) {
   return Number(n).toLocaleString();
@@ -105,95 +139,161 @@ function ProductCard({ item, i, navigate, count, loading, label, icon, title, pa
   );
 }
 
+function JourneyCard({ card, i, navigate, loading }) {
+  const color = card.color;
+  const dest = `/oxyone/journeyScorecard/${card.key}`;
+  const hasToday = card.today > 0;
+  return (
+    <div
+      onClick={() => navigate(dest)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(dest); } }}
+      role="button"
+      tabIndex={0}
+      className="group h-[124px] rounded-xl cursor-pointer transition-all duration-200 hover:-translate-y-1 hover:shadow-lg relative overflow-hidden focus:outline-none focus:ring-2 focus:ring-offset-2"
+      style={{ animationDelay: `${i * 50}ms`, animation: "fadeUp .5s ease both", background: "#ffffff", border: `2px solid ${color}65`, boxShadow: `0 2px 8px ${color}15` }}
+      title={card.label}
+    >
+      <div className="absolute -right-6 -bottom-8 w-24 h-24 rounded-full pointer-events-none transition-transform duration-300 group-hover:scale-125" style={{ background: `${color}0d` }} />
+      <div className="relative z-10 flex flex-col h-full px-3.5 py-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg grid place-items-center text-base flex-shrink-0 transition-transform duration-200 group-hover:scale-110" style={{ background: `${color}12`, color }}>
+            {card.icon}
+          </div>
+          <div className="text-[13px] font-semibold text-slate-800 leading-snug line-clamp-2 min-w-0">{card.label}</div>
+        </div>
+        <div className="flex items-end mt-auto pt-2.5 border-t" style={{ borderColor: `${color}22` }}>
+          <div className="flex-1">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Total</div>
+            <div className="text-[22px] font-extrabold leading-none mt-1 text-slate-700">
+              {loading ? "…" : formatCount(card.total)}
+            </div>
+          </div>
+          <div className="w-px h-8 mx-3" style={{ background: `${color}30` }} />
+          <div className="flex-1">
+            <div className="text-[10px] font-bold uppercase tracking-wide" style={{ color }}>Today</div>
+            <div className="text-[22px] font-extrabold leading-none mt-1" style={{ color }}>
+              {loading ? "…" : `${hasToday ? "+" : ""}${formatCount(card.today)}`}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function DashboardHome() {
   const navigate = useNavigate();
-  const [counts, setCounts] = useState({});
-  const [todayCounts, setTodayCounts] = useState({});
-  const [campaignCounts, setCampaignCounts] = useState({});
+  const runOnce = useNoOverlap();
+  const [cached] = useState(readDashCache);
+  const [counts, setCounts] = useState(() => cached.counts ?? {});
+  const [todayCounts, setTodayCounts] = useState(() => cached.todayCounts ?? {});
+  const [campaignCounts, setCampaignCounts] = useState(() => cached.campaignCounts ?? {});
   const [campaignLoading, setCampaignLoading] = useState(() =>
-    Object.fromEntries(CAMPAIGN_KEYS.map((key) => [key, true]))
+    Object.fromEntries(CAMPAIGN_KEYS.map((key) => [key, cached.campaignCounts?.[key] == null]))
   );
+  // Sums whatever has resolved so far, so the card fills in as sources
+  // arrive instead of staying blank until the slowest one finishes.
   const campaignTotal = useMemo(() => {
     const values = CAMPAIGN_KEYS.map((key) => campaignCounts[key]).filter((value) => value != null);
-    return values.length === CAMPAIGN_KEYS.length
-      ? values.reduce((total, value) => total + Number(value), 0)
-      : null;
+    return values.length ? values.reduce((total, value) => total + Number(value), 0) : null;
   }, [campaignCounts]);
   const campaignLoadingState = CAMPAIGN_KEYS.some((key) => campaignLoading[key]);
   const [loading, setLoading] = useState(() =>
-    Object.fromEntries(PRODUCT_CARDS.map((c) => [c.key, !!FETCHERS[c.key]]))
+    Object.fromEntries(PRODUCT_CARDS.map((c) => [c.key, !!FETCHERS[c.key] && cached.counts?.[c.key] == null]))
   );
   const [todayLoading, setTodayLoading] = useState(() =>
-    Object.fromEntries(PRODUCT_CARDS.map((c) => [c.key, !!TODAY_FETCHERS[c.key]]))
+    Object.fromEntries(PRODUCT_CARDS.map((c) => [c.key, !!TODAY_FETCHERS[c.key] && cached.todayCounts?.[c.key] == null]))
   );
+
+  useEffect(() => { writeDashCache({ counts }); }, [counts]);
+  useEffect(() => { writeDashCache({ todayCounts }); }, [todayCounts]);
+  useEffect(() => { writeDashCache({ campaignCounts }); }, [campaignCounts]);
 
   const loadProductCounts = () => {
     PRODUCT_CARDS.forEach(({ key }) => {
       const fn = FETCHERS[key];
       if (fn) {
-        fn()
-          .then((v) => setCounts((c) => ({ ...c, [key]: v })))
-          .catch(() => setCounts((c) => ({ ...c, [key]: c[key] ?? null })))
-          .finally(() => setLoading((l) => ({ ...l, [key]: false })));
+        runOnce(`total:${key}`, () =>
+          fn()
+            .then((v) => setCounts((c) => ({ ...c, [key]: v })))
+            .catch(() => setCounts((c) => ({ ...c, [key]: c[key] ?? null })))
+            .finally(() => setLoading((l) => ({ ...l, [key]: false })))
+        );
       }
       const tf = TODAY_FETCHERS[key];
       if (tf) {
-        tf()
-          .then((v) => setTodayCounts((c) => ({ ...c, [key]: v })))
-          .catch(() => setTodayCounts((c) => ({ ...c, [key]: c[key] ?? null })))
-          .finally(() => setTodayLoading((l) => ({ ...l, [key]: false })));
+        runOnce(`today:${key}`, () =>
+          tf()
+            .then((v) => setTodayCounts((c) => ({ ...c, [key]: v })))
+            .catch(() => setTodayCounts((c) => ({ ...c, [key]: c[key] ?? null })))
+            .finally(() => setTodayLoading((l) => ({ ...l, [key]: false })))
+        );
       }
     });
   };
 
   useEffect(() => {
     loadProductCounts();
-    const id = setInterval(loadProductCounts, 30_000);
+    const id = setInterval(loadProductCounts, REFRESH_MS);
     return () => clearInterval(id);
   }, []);
 
   const loadCampaignCounts = () => {
     CAMPAIGN_KEYS.forEach((key) => {
-      fetchSectionRows(SECTIONS[key], { allPages: false })
-        .then(({ total, rows }) => {
-          setCampaignCounts((current) => ({
-            ...current,
-            [key]: total ?? rows.length,
-          }));
-        })
-        .catch(() => {
-          setCampaignCounts((current) => ({
-            ...current,
-            [key]: null,
-          }));
-        })
-        .finally(() => {
-          setCampaignLoading((current) => ({ ...current, [key]: false }));
-        });
+      runOnce(`campaign:${key}`, () =>
+        fetchSectionRows(SECTIONS[key], { allPages: false })
+          .then(({ total, rows }) => {
+            setCampaignCounts((current) => ({
+              ...current,
+              [key]: total ?? rows.length,
+            }));
+          })
+          .catch(() => {
+            // Keep the last known count rather than blanking the total.
+            setCampaignCounts((current) => ({
+              ...current,
+              [key]: current[key] ?? null,
+            }));
+          })
+          .finally(() => {
+            setCampaignLoading((current) => ({ ...current, [key]: false }));
+          })
+      );
     });
   };
 
   useEffect(() => {
     loadCampaignCounts();
-    const id = setInterval(loadCampaignCounts, 30_000);
+    const id = setInterval(loadCampaignCounts, CAMPAIGN_REFRESH_MS);
     return () => clearInterval(id);
   }, []);
 
-  const [journeyAll, setJourneyAll] = useState([]);
-  const [journeyLoading, setJourneyLoading] = useState(true);
+  const [journeyAll, setJourneyAll] = useState(() => cached.journeyAll ?? []);
+  const [journeyLoading, setJourneyLoading] = useState(() => !cached.journeyAll);
+  const [journeyUpdatedAt, setJourneyUpdatedAt] = useState(() =>
+    cached.journeyUpdatedAt ? new Date(cached.journeyUpdatedAt) : null
+  );
+  const [journeyError, setJourneyError] = useState(false);
 
   const loadJourneyData = () => {
-    adminApi
-      .get("/marketing-service/campgin/getAllInterestedUsres")
-      .then((res) => setJourneyAll(Array.isArray(res.data) ? res.data : []))
-      .catch(() => {})
-      .finally(() => setJourneyLoading(false));
+    runOnce("journey", () =>
+      fetchInterestedUsers()
+        .then((data) => {
+          const rows = withRegDay(data);
+          const now = new Date();
+          setJourneyAll(rows);
+          setJourneyUpdatedAt(now);
+          setJourneyError(false);
+          writeDashCache({ journeyAll: rows, journeyUpdatedAt: now.getTime() });
+        })
+        .catch(() => setJourneyError(true))
+        .finally(() => setJourneyLoading(false))
+    );
   };
 
   useEffect(() => {
     loadJourneyData();
-    const id = setInterval(loadJourneyData, 30_000);
+    const id = setInterval(loadJourneyData, REFRESH_MS);
     return () => clearInterval(id);
   }, []);
 
@@ -206,6 +306,9 @@ export default function DashboardHome() {
     };
   });
 
+  const journeyTodayTotal = journeyCards.reduce((sum, c) => sum + c.today, 0);
+  const journeyGrandTotal = journeyCards.reduce((sum, c) => sum + c.total, 0);
+
   const chartData = PRODUCT_CARDS.map(({ key, color }) => ({
     key,
     name: SECTIONS[key].title.replace("OxyLoans ", ""),
@@ -216,16 +319,15 @@ export default function DashboardHome() {
   // Grand total — sums all resolved counts, updates live as each platform resolves
   const grandTotal = useMemo(() => {
     const vals = TOTAL_CARDS.map(({ key }) => counts[key]).filter((v) => v != null);
-    return vals.length === TOTAL_CARDS.length
-      ? vals.reduce((total, value) => total + Number(value), 0)
-      : null;
+    return vals.length ? vals.reduce((total, value) => total + Number(value), 0) : null;
   }, [counts]);
 
   const allLoading = TOTAL_CARDS.some(({ key }) => loading[key]);
-  const totalUser = grandTotal != null && campaignTotal != null
-    ? grandTotal + campaignTotal
+  const totalUser = grandTotal != null || campaignTotal != null
+    ? (grandTotal ?? 0) + (campaignTotal ?? 0)
     : null;
   const totalUserLoading = allLoading || campaignLoadingState;
+  const LOADING_MORE = "Loading remaining sources…";
 
   return (
     <div className="flex flex-col gap-5" style={{ animation: "fadeUp .3s ease both" }}>
@@ -237,6 +339,7 @@ export default function DashboardHome() {
           title="Total User"
           value={totalUser}
           loading={totalUserLoading}
+          unit={totalUserLoading && totalUser != null ? LOADING_MORE : undefined}
           accent="#059669"
           gradient="linear-gradient(135deg,#059669,#047857)"
           bg="linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%)"
@@ -248,6 +351,7 @@ export default function DashboardHome() {
 
           value={grandTotal}
           loading={allLoading}
+          unit={allLoading && grandTotal != null ? LOADING_MORE : undefined}
           accent="#0891b2"
           gradient="linear-gradient(135deg,#0891b2,#0e7490)"
           bg="linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%)"
@@ -258,6 +362,7 @@ export default function DashboardHome() {
           title="Total Campaign Records"
           value={campaignTotal}
           loading={campaignLoadingState}
+          unit={campaignLoadingState && campaignTotal != null ? LOADING_MORE : undefined}
           accent="#d97706"
           gradient="linear-gradient(135deg,#d97706,#b45309)"
           bg="linear-gradient(135deg,#fff7ed 0%,#fef3c7 100%)"
@@ -285,25 +390,30 @@ export default function DashboardHome() {
         </div>
       </div>
 
-      {/* ── Interested Users ── */}
+      {/* ── Interested Users (today + total) ── */}
       <div>
-        <div className="text-[15px] font-black text-slate-900 mb-2">
-          Today's Interested Users
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-2">
+          <div className="text-[15px] font-black text-slate-900">Interested Users</div>
+          <div className="text-[11px] text-slate-500 font-medium">
+            {new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+            {" · "}Total <span className="font-bold text-slate-800">{journeyLoading ? "…" : formatCount(journeyGrandTotal)}</span>
+            {" · "}Today <span className="font-bold text-emerald-600">{journeyLoading ? "…" : formatCount(journeyTodayTotal)}</span>
+            {journeyUpdatedAt && (
+              <span className="text-slate-400">
+                {" · "}Updated {journeyUpdatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+              </span>
+            )}
+            {journeyError && <span className="text-rose-500 font-semibold">{" · "}Failed to refresh</span>}
+          </div>
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
           {journeyCards.map((card, i) => (
-            <ProductCard
+            <JourneyCard
               key={`journey-${card.key}`}
-              item={card}
+              card={card}
               i={i}
               navigate={navigate}
-              count={card.today}
               loading={journeyLoading}
-              label="Today"
-              icon={card.icon}
-              title={card.label}
-              path={`journeyScorecard/${card.key}`}
-              wrap
             />
           ))}
         </div>

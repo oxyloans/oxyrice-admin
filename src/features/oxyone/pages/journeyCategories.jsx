@@ -115,8 +115,8 @@ export const STAT_META = {
 export function withRegDay(data) {
   const rows = (Array.isArray(data) ? data : []).map((r) => ({
     ...r,
-    _day: regDayKey(r.createdAt),
-    _time: regTime(r.createdAt),
+    _day: regDayKey(r.createdAt || r.registeredDate),
+    _time: regTime(r.createdAt || r.registeredDate),
   }));
   rows.sort((a, b) => b._time - a._time);
   return rows;
@@ -126,7 +126,7 @@ export function withRegDay(data) {
 // last 7 days, month to date — on the viewer's local day.
 export function inTimeBucket(record, bucket) {
   if (bucket === "total") return true;
-  const day = record._day ?? regDayKey(record.createdAt);
+  const day = record._day ?? regDayKey(record.createdAt || record.registeredDate);
   const range = quickRangeKeys(bucket);
   return range ? inDayRange(day, range[0], range[1]) : true;
 }

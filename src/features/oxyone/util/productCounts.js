@@ -16,6 +16,36 @@ const toCount = (value) => {
 
 const todayStr = () => dayjs().format("YYYY-MM-DD");
 
+// One request per key: callers arriving while it's in flight, or within
+// `ttl` ms after it settles, share the same promise. Total and Today cards
+// (and the dashboard's journey cards) read the same endpoints, so this
+// stops each refresh from hitting them two or three times.
+const shared = new Map();
+export function sharedRequest(key, fn, ttl = 10_000) {
+  const hit = shared.get(key);
+  if (hit && (!hit.done || Date.now() - hit.at < ttl)) return hit.promise;
+  const entry = { done: false, at: 0 };
+  entry.promise = fn().finally(() => {
+    entry.done = true;
+    entry.at = Date.now();
+  });
+  entry.promise.catch(() => {
+    if (shared.get(key) === entry) shared.delete(key);
+  });
+  shared.set(key, entry);
+  return entry.promise;
+}
+
+const askOxyCounts = () =>
+  sharedRequest("askoxy-counts", () => adminApi.get("/user-service/counts").then((r) => r.data ?? {}));
+
+export const fetchInterestedUsers = () =>
+  sharedRequest("interested-users", () =>
+    adminApi
+      .get("/marketing-service/campgin/getAllInterestedUsres")
+      .then((r) => (Array.isArray(r.data) ? r.data : null)),
+  );
+
 const OXYLOANS_LENDER_URL = OXYLOANS_CONTACT_URLS.lender;
 const OXYLOANS_BORROWER_URL = OXYLOANS_CONTACT_URLS.borrower;
 const OXYLOANS_PARTNER_URL = OXYLOANS_CONTACT_URLS.partner;
@@ -51,14 +81,8 @@ export const PRODUCT_COUNTS = [
   },
   {
     key: "askoxy",
-    fetchCount: async () => {
-      const res = await adminApi.get("/user-service/counts");
-      return toCount(res.data?.totalUsers);
-    },
-    fetchTodayCount: async () => {
-      const res = await adminApi.get("/user-service/counts");
-      return toCount(res.data?.todayUsers);
-    },
+    fetchCount: async () => toCount((await askOxyCounts()).totalUsers),
+    fetchTodayCount: async () => toCount((await askOxyCounts()).todayUsers),
   },
   {
     key: "oxybricks",
@@ -119,14 +143,14 @@ export const PRODUCT_COUNTS = [
   {
     key: "interested",
     fetchCount: async () => {
-      const res = await adminApi.get("/marketing-service/campgin/getAllInterestedUsres");
-      return Array.isArray(res.data) ? res.data.length : null;
+      const rows = await fetchInterestedUsers();
+      return rows ? rows.length : null;
     },
     fetchTodayCount: async () => {
-      const res = await adminApi.get("/marketing-service/campgin/getAllInterestedUsres");
-      if (!Array.isArray(res.data)) return null;
+      const rows = await fetchInterestedUsers();
+      if (!rows) return null;
       const t = todayStr();
-      return res.data.filter((r) => regDayKey(r.createdAt || r.registeredDate) === t).length;
+      return rows.filter((r) => regDayKey(r.createdAt || r.registeredDate) === t).length;
     },
   },
 ];

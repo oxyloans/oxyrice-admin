@@ -18,27 +18,44 @@ const MAX_FETCH_PAGES = 5;
 // capping truly stuck requests so a category doesn't load forever.
 const REQUEST_TIMEOUT_MS = 45_000;
 
-// Mirrors QueriesStatusPage's session cache: show last-known counts instantly
-// on load, then silently refresh over the network — same pattern used by
-// every dedicated queries page, so a revisit within 5 minutes is instant.
-const CACHE_PREFIX = "oxyoneQueriesDashboardCache:";
-const CACHE_TTL_MS = 5 * 60 * 1000;
+// Show last-known counts instantly on load, then silently refresh over the
+// network. Only the count and the creation dates of recent rows are kept —
+// the dashboard needs nothing else, and full rows (Lender "Completed" alone
+// is several MB) overflow sessionStorage, which silently disabled the cache
+// for exactly the slowest categories. Stale entries are still shown (the
+// refresh replaces them) so a revisit never falls back to empty skeletons.
+const CACHE_PREFIX = "oxyoneQueriesDashboardCache:v2:";
+const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+// Pending changes most; Completed/Cancelled are the slow, multi-MB lists.
+const REFRESH_MS = { PENDING: 30_000, COMPLETED: 2 * 60_000, CANCELLED: 2 * 60_000 };
+
+// Rows from the last two days are enough to count "today" on any refresh.
+function slimRows(rows) {
+  const cutoff = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  const recent = [];
+  for (const r of rows) {
+    const d = parseServerDate(r.createdAt);
+    if (d && d.getTime() >= cutoff) recent.push({ createdAt: r.createdAt });
+  }
+  return { count: rows.length, recent };
+}
 
 function readCache(key, status) {
   try {
     const raw = sessionStorage.getItem(`${CACHE_PREFIX}${key}:${status}`);
     if (!raw) return null;
-    const { ts, rows } = JSON.parse(raw);
-    if (Date.now() - ts > CACHE_TTL_MS) return null;
-    return rows;
+    const { ts, data } = JSON.parse(raw);
+    if (Date.now() - ts > CACHE_MAX_AGE_MS) return null;
+    return data;
   } catch {
     return null;
   }
 }
 
-function writeCache(key, status, rows) {
+function writeCache(key, status, data) {
   try {
-    sessionStorage.setItem(`${CACHE_PREFIX}${key}:${status}`, JSON.stringify({ ts: Date.now(), rows }));
+    sessionStorage.setItem(`${CACHE_PREFIX}${key}:${status}`, JSON.stringify({ ts: Date.now(), data }));
   } catch {
     // storage unavailable/full — safe to ignore, it's only a perf cache
   }
@@ -270,14 +287,15 @@ export default function QueriesDashboard() {
     });
   };
 
-  const applyRows = (key, status, rows) => {
+  // `data` is a slimRows() result: { count, recent: [{ createdAt }] }.
+  const applyRows = (key, status, data) => {
     failedByKey.current[key].delete(status);
-    rowsByKey.current[key][status] = rows;
+    rowsByKey.current[key][status] = data.recent;
     const all = Object.values(rowsByKey.current[key]).flat();
     // "Today's Queries" counts queries raised today, regardless of status —
     // not when a Completed/Cancelled row was closed.
     setTodayCounts((c) => ({ ...c, [key]: all.filter((r) => isToday(r.createdAt)).length }));
-    setStatusCounts((s) => ({ ...s, [key]: { ...s[key], [status]: rows.length } }));
+    setStatusCounts((s) => ({ ...s, [key]: { ...s[key], [status]: data.count } }));
     setTodayLoading((l) => ({ ...l, [key]: false }));
     markSettled(key, status);
   };
@@ -294,35 +312,42 @@ export default function QueriesDashboard() {
     markSettled(key, status);
   };
 
-  const loadCounts = () => {
-    QUERY_SOURCES.forEach(({ key, fetchStatusRows }) => {
-      STATUS_VALUES.forEach((status) => {
-        // Show cached rows for this (category, status) instantly, then
-        // silently refresh over the network — same pattern as QueriesStatusPage.
-        const cached = readCache(key, status);
-        if (cached) applyRows(key, status, cached);
+  // (category, status) pairs with a request still in flight — a refresh tick
+  // skips them, so a ~20s Completed request can't stack up every interval.
+  const inFlight = useRef(new Set());
 
-        fetchStatusRows(status)
-          .then((rows) => {
-            writeCache(key, status, rows);
-            applyRows(key, status, rows);
-          })
-          .catch(() => applyFailure(key, status));
-      });
+  const loadStatus = (status) => {
+    QUERY_SOURCES.forEach(({ key, fetchStatusRows }) => {
+      const id = `${key}:${status}`;
+      if (inFlight.current.has(id)) return;
+      inFlight.current.add(id);
+      fetchStatusRows(status)
+        .then((rows) => {
+          const data = slimRows(rows);
+          writeCache(key, status, data);
+          applyRows(key, status, data);
+        })
+        .catch(() => applyFailure(key, status))
+        .finally(() => inFlight.current.delete(id));
     });
   };
 
   const isPartial = (key) => (settled[key]?.size ?? 0) < STATUS_VALUES.length;
 
   useEffect(() => {
-    loadCounts();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Auto-refresh every 30 seconds to stay dynamic
-  useEffect(() => {
-    const id = setInterval(loadCounts, 30_000);
-    return () => clearInterval(id);
+    // Paint last-known counts instantly, then refresh each status over the
+    // network on its own interval.
+    QUERY_SOURCES.forEach(({ key }) => {
+      STATUS_VALUES.forEach((status) => {
+        const cached = readCache(key, status);
+        if (cached) applyRows(key, status, cached);
+      });
+    });
+    const timers = STATUS_VALUES.map((status) => {
+      loadStatus(status);
+      return setInterval(() => loadStatus(status), REFRESH_MS[status]);
+    });
+    return () => timers.forEach(clearInterval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
