@@ -84,6 +84,11 @@ const sidebarItems = [
         label: "Add New Job Post",
         link: "/admin/jobsmanage",
       },
+      {
+        key: "jobs-admin",
+        label: "All Jobs Details",
+        link: "/admin/jobsadmin",
+      },
     ],
   },
 

@@ -177,6 +177,9 @@ const WithdrawalRequests = lazy(
 const FuelExpenses = lazy(
   () => import("../../features/admin/pages/FuelExpenses"),
 );
+const SilverMakingCharges = lazy(
+  () => import("../../features/admin/pages/SilverMakingCharges"),
+);
 const BulkInviteCampaign = lazy(
   () => import("../../features/admin/pages/BulkInviteCampaign"),
 );
@@ -220,6 +223,9 @@ const CompanyList = lazy(
 );
 const JobsManagement = lazy(
   () => import("../../features/companies/pages/JobsManage"),
+);
+const JobsAdminPage = lazy(
+  () => import("../../features/companies/pages/JobsAdminPage"),
 );
 const GetAllJobs = lazy(
   () => import("../../features/companies/pages/GetAllJobs"),
@@ -330,6 +336,7 @@ const adminRoutes = [
   { path: "community-comments", element: CommunityComments },
   { path: "community-queries", element: CommunityQueries },
   { path: "fuel-expenses", element: FuelExpenses },
+  { path: "silver-making-charges", element: SilverMakingCharges },
   { path: "dashboard", element: DashboardTest },
   { path: "all-referrals", element: AllReferralsData },
   { path: "emailcampaign", element: CampaignForm },
@@ -391,6 +398,8 @@ const companyAdminRoutes = [
   { path: "digitalinvestment", element: DigitalInvestment },
   { path: "rotarydata", element: RotaryData },
   { path: "jobsmanage", element: JobsManagement },
+  { path: "jobsadmin", element: JobsAdminPage },
+  { path: "jobs-admin", element: JobsAdminPage },
   { path: "wearehiring", element: WeHiringPage },
   { path: "getalljobs", element: GetAllJobs },
   { path: "campaignwithcomments", element: CampaignsWithComments },

@@ -209,6 +209,9 @@ const CompanyList = lazy(
 const JobsManagement = lazy(
   () => import("../../features/companies/pages/JobsManage"),
 );
+const JobsAdminPage = lazy(
+  () => import("../../features/companies/pages/JobsAdminPage"),
+);
 const GetAllJobs = lazy(
   () => import("../../features/companies/pages/GetAllJobs"),
 );
@@ -378,6 +381,8 @@ const companyAdminRoutes = [
   { path: "digitalinvestment", element: DigitalInvestment },
   { path: "rotarydata", element: RotaryData },
   { path: "jobsmanage", element: JobsManagement },
+  { path: "jobsadmin", element: JobsAdminPage },
+  { path: "jobs-admin", element: JobsAdminPage },
   { path: "wearehiring", element: WeHiringPage },
   { path: "getalljobs", element: GetAllJobs },
   { path: "campaignwithcomments", element: CampaignsWithComments },

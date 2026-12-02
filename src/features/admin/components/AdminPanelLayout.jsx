@@ -260,6 +260,18 @@ const AdminPanelLayout = ({ children }) => {
         ],
       },
       {
+        key: "silverMakingCharges",
+        label: "Silver Making Charges",
+        icon: <WalletOutlined />,
+        dropdownItems: [
+          {
+            key: "silverMakingChargesList",
+            label: "Silver Making Charges",
+            link: "/admin/silver-making-charges",
+          },
+        ],
+      },
+      {
         key: "timeSlots",
         label: "Time Slots",
         icon: <MdInventory />,

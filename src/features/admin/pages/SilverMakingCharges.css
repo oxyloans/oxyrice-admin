@@ -1,0 +1,53 @@
+.silver-making-charges-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 4px;
+}
+
+.silver-making-charges-table-wrap {
+  margin-top: 24px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #ffffff;
+}
+
+.silver-making-charges-table-wrap .ant-table-thead > tr > th {
+  color: #334155;
+  background: #fafafa;
+  font-weight: 700;
+}
+
+.silver-making-charges-table-wrap .ant-table-thead > tr > th::before {
+  background-color: #e2e8f0 !important;
+}
+
+.silver-making-charges-table-wrap .ant-table-cell {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.silver-making-charges-table-wrap .ant-pagination {
+  padding: 0 16px;
+}
+
+@media (max-width: 575px) {
+  .silver-making-charges-page {
+    padding: 0;
+  }
+
+  .silver-making-charges-table-wrap {
+    margin-top: 18px;
+  }
+
+  .silver-making-charges-header .ant-typography {
+    font-size: 14px;
+  }
+
+  .silver-making-charges-header h3.ant-typography {
+    font-size: 20px;
+  }
+
+  .silver-making-charges-header .ant-btn {
+    padding-inline: 10px;
+  }
+}
