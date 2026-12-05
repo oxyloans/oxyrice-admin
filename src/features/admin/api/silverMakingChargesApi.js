@@ -1,6 +1,6 @@
 import axiosInstance from "../../../core/config/axiosInstance";
 
-const ORDER_SERVICE_BASE = "http://65.0.147.157:9029/api/order-service";
+const ORDER_SERVICE_BASE = "http://meta.oxyloans.com/api/order-service";
 
 export const getSilverMakingCharges = () =>
   axiosInstance.get(`${ORDER_SERVICE_BASE}/getSilverMakingCharges`, {

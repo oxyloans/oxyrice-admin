@@ -127,7 +127,7 @@ const TeamAttendanceReport = () => {
       Name: user.name,
       Department: user.department,
       "Leave Days": user.leaveDaysInMonth,
-      "POD Updates": user.podUpdateReport,
+      "POD Updates": user.podUpdateReport, 
       "EOD Updates": user.eodUpdationEntries,
       "EMP Working Days": user.employeeWorkingDays,
       "Avg Per Day Spent Hours": user.avgPerDaySpentHours,
