@@ -84,6 +84,9 @@ const StudyAbroadResponses = lazy(
 const CounselorRequests = lazy(
   () => import("../../features/study-abroad/pages/CounselorRequests"),
 );
+const StudyAbroadLeads = lazy(
+  () => import("../../features/study-abroad/pages/StudyAbroadLeads"),
+);
 
 // AdminPages
 const AllQueries = lazy(
@@ -613,6 +616,7 @@ const studyAbroadRoutes = [
     element: StudySevenDaysApplications,
   },
   { path: "counselor-requests", element: CounselorRequests },
+  { path: "leads", element: StudyAbroadLeads },
 ].map((route) => ({
   ...route,
   loginPath: STUDY_ABROAD_LOGIN,

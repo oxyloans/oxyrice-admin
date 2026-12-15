@@ -42,6 +42,12 @@ const sidebarItems = [
         icon: <TeamOutlined />,
         link: `${STUDY_ABROAD_BASE}/all-students`,
       },
+      {
+        key: "studyAbroadLeads",
+        label: "Study Abroad Leads",
+        icon: <TeamOutlined />,
+        link: `${STUDY_ABROAD_BASE}/leads`,
+      },
     ],
   },
 
